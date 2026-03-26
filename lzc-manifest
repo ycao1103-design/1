@@ -1,0 +1,177 @@
+package: cloud.lazycat.app.liu.loki
+version: 3.5.7
+
+name: Loki
+keyword: loki, grafana, log, logs, logging, aggregation, monitoring, observability
+description: Horizontally-scalable, highly-available log aggregation system
+
+license: https://github.com/grafana/loki/blob/main/LICENSE
+homepage: https://github.com/grafana/loki
+author: liu
+
+locales:
+  zh-CN:
+    name: Loki - 日志聚合系统
+    description: |
+      Loki 是一个水平可扩展、高可用的日志聚合系统，灵感来自 Prometheus。它通过标签索引而非全文索引，使其运营更简单、成本更低。
+
+      ## 主要特性
+
+      - **基于标签的索引**：仅索引元数据标签，而非日志全文，降低存储成本
+      - **Prometheus 集成**：使用与 Prometheus 相同的标签系统，实现指标与日志的无缝切换
+      - **Kubernetes 优化**：自动抓取和索引 Pod 元数据
+      - **Grafana 原生支持**：与 Grafana 深度集成，提供强大的可视化和查询能力
+
+      ## 组件说明
+
+      本应用包含完整的日志解决方案：
+      - **Loki**：核心服务，负责日志存储和查询处理
+      - **Promtail**：日志收集代理
+      - **Grafana**：可视化和查询界面
+
+      ## 使用提示
+
+      - **Grafana 默认账号**：admin/admin（首次登录后请立即修改密码，避免安全风险）
+      - **数据查询路径**：将日志推送到 Loki（例如通过 curl 调用 /loki/api/v1/push）后，即可在 Grafana 中选择 Loki 数据源查询同一批数据
+      - **日志上传地址**：`http://loki.{box-name}.heiyu.space:3100/loki/api/v1/push`（其中 `box-name` 为懒猫实例名，可直接向该地址推送日志）
+
+      **官方网站：** https://grafana.com/loki
+      **仓库地址：** https://github.com/lazycatapps/loki.git
+      **快速上手：** https://github.com/lazycatapps/loki/blob/main/QUICKSTART.md
+
+  en-US:
+    name: Loki - Log Aggregation System
+    description: |
+      Loki is a horizontally-scalable, highly-available log aggregation system inspired by Prometheus. It uses label-based indexing rather than full-text indexing, making it simpler to operate and cheaper to run.
+
+      ## Key Features
+
+      - **Label-based indexing**: Indexes only metadata through labels, reducing storage costs
+      - **Prometheus integration**: Uses the same labeling system as Prometheus for seamless metrics-to-logs switching
+      - **Kubernetes-optimized**: Automatically scrapes and indexes Pod metadata
+      - **Grafana-native**: Deep integration with Grafana for powerful visualization and querying
+
+      ## Components
+
+      This application includes a complete logging solution:
+      - **Loki**: Core service for storage and query processing
+      - **Promtail**: Log collection agent
+      - **Grafana**: Visualization and querying interface
+
+      ## Usage Notes
+
+      - **Grafana default credentials**: admin/admin. Please change the password immediately after first login for security.
+      - **Viewing pushed data**: After you push logs into Loki (for example via curl against /loki/api/v1/push), the same data becomes available through the built-in Loki datasource in Grafana.
+      - **Push endpoint**: Use `http://loki.{box-name}.heiyu.space:3100/loki/api/v1/push` (replace `{box-name}` with your Lazycat box name) to send log batches directly to Loki.
+
+      **Official Website:** https://grafana.com/loki
+      **Repository:** https://github.com/lazycatapps/loki.git
+      **Quickstart:** https://github.com/lazycatapps/loki/blob/main/QUICKSTART.md
+application:
+  background_task: true
+  subdomain: loki
+  multi_instance: false
+
+  depends_on:                                            # 依赖的其他容器 (强制 healthy 检测)
+    - loki
+    - grafana
+
+  # 因为有 websocket，所以不能用简单的 routes 转发
+  # routes:
+  #   - /=http://grafana:3000
+
+  upstreams:
+    - location: /
+      backend: http://grafana:3000
+      # 可选配置
+      disable_trim_location: false
+      use_backend_host: false
+      fix_websocket_header: true
+
+  ingress:
+    - protocol: tcp
+      port: 3100
+      service: loki
+
+  public_path:
+    - /                                                  # 无需登录即可访问
+
+services:
+  loki:
+    # lzc-cli appstore copy-image grafana/loki:latest
+    image: registry.lazycat.cloud/liu/grafana/loki:2ff3869e0c516a73
+    setup_script: |
+      CONFIG_DIR="/config"
+      DEFAULT_DIR="/lzcapp/pkg/content/config/loki"
+      if [ ! -f /config/config.yaml ]; then
+        echo "No existing Loki config found, copying default config."
+        mkdir -p /config
+        cp -f "${DEFAULT_DIR}/config.yaml" "${CONFIG_DIR}/config.yaml"
+      fi
+
+      echo "Starting Loki with config file at /config/config.yaml"
+      /usr/bin/loki -config.file=/config/config.yaml
+    binds:
+      - /lzcapp/var/config/loki:/config
+      - /lzcapp/var/data/loki:/loki
+    health_check:
+      test:
+        - CMD-SHELL
+        - 'wget --spider -q http://localhost:3100/ready 2>&1; ret=$$?; [ $$ret -eq 0 ]'
+
+  promtail:
+    # lzc-cli appstore copy-image grafana/promtail:latest
+    image: registry.lazycat.cloud/liu/grafana/promtail:9044dda0ffe4fcd8
+    setup_script: |
+      CONFIG_DIR="/config"
+      DEFAULT_DIR="/lzcapp/pkg/content/config/promtail"
+      if [ ! -f /config/config.yaml ]; then
+        echo "No existing Promtail config found, copying default config."
+        mkdir -p /config
+        cp -f "${DEFAULT_DIR}/config.yaml" "${CONFIG_DIR}/config.yaml"
+      fi
+
+      echo "Starting Promtail with config file at /config/config.yaml"
+      /usr/bin/promtail -config.file=/config/config.yaml
+    binds:
+      # - /var/log:/var/log
+      - /lzcapp/var/config/promtail:/config
+      - /lzcapp/var/promtail/positions:/positions
+    depends_on:                           # 依赖服务 (强制 healthy,不含 app)
+      - loki
+
+  grafana:
+    # lzc-cli appstore copy-image grafana/grafana:latest
+    image: registry.lazycat.cloud/liu/grafana/grafana:c023bb4be2c54204
+    environment:
+      - GF_PATHS_PROVISIONING=/etc/grafana/provisioning
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+      - GF_FEATURE_TOGGLES_ENABLE=alertingSimplifiedRouting,alertingQueryAndExpressionsStepMode
+    setup_script: |
+      sh -euc mkdir -p /etc/grafana/provisioning/datasources
+      cat <<EOF_DS > /etc/grafana/provisioning/datasources/ds.yaml
+      apiVersion: 1
+      datasources:
+      - name: Loki
+        type: loki
+        access: proxy
+        orgId: 1
+        url: http://loki:3100
+        basicAuth: false
+        isDefault: true
+        version: 1
+        editable: false
+      EOF_DS
+      /run.sh
+    binds:
+      - /lzcapp/var/grafana:/var/lib/grafana
+    health_check:
+      test:
+        - CMD-SHELL
+        - 'wget --spider -q http://localhost:3000 2>&1; ret=$$?; [ $$ret -eq 0 ]'
+
+unsupported_platforms:
+  - ios
+  - android
+  - tvos
